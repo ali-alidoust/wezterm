@@ -1081,6 +1081,7 @@ mod test {
                     Direction::LeftToRight,
                     None,
                     None,
+                    false,
                 )
                 .unwrap();
             assert!(no_glyphs.is_empty(), "{:?}", no_glyphs);
