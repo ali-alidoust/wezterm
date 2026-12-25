@@ -8,6 +8,21 @@ User facing docs and guide at: https://wezterm.org/
 
 *Screenshot of wezterm on macOS, running vim*
 
+## Fork notes: RTL rendering without BIDI
+
+This is a fork of [wezterm](https://github.com/wezterm/wezterm) that changes
+how right-to-left text (Arabic, Hebrew, ...) is rendered: **RTL characters are
+mirrored and everything flows left-to-right — there is no BIDI reordering at
+all.** Glyph bitmaps for strong RTL characters are flipped horizontally, while
+the terminal cells keep their logical (input) left-to-right order, so the
+cursor, selections, and copy/paste all behave predictably.
+
+This behavior is controlled by the `mirror_rtl_runs` config option (disabled
+by default) and is only active when the built-in bidi engine is turned off
+(`bidi_enabled = false`). With both enabled, RTL runs are shaped with
+HarfBuzz for proper ligatures/joining, then laid out and mirrored per glyph in
+the cell grid.
+
 ## Installation
 
 https://wezterm.org/installation
