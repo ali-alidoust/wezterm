@@ -91,28 +91,6 @@ impl crate::TermWindow {
         let (bidi_enabled, bidi_direction) = params.line.bidi_info();
         let direction = bidi_direction.direction();
 
-        fn phys(x: usize, num_cols: usize, direction: Direction) -> usize {
-            match direction {
-                Direction::LeftToRight => x,
-                Direction::RightToLeft => (num_cols - 1).saturating_sub(x),
-            }
-        }
-
-        fn cluster_left_cell(
-            first_cell_idx: usize,
-            cluster_width: usize,
-            num_cols: usize,
-            direction: Direction,
-        ) -> usize {
-            match direction {
-                Direction::LeftToRight => phys(first_cell_idx, num_cols, direction),
-                Direction::RightToLeft => {
-                    let last_logical = first_cell_idx + cluster_width.saturating_sub(1);
-                    phys(last_logical, num_cols, direction)
-                }
-            }
-        }
-
         // Do we need to shape immediately, or can we use the pre-shaped data?
         if let Some(composing) = composing {
             composition_width = unicode_column_width(composing, None);
@@ -131,6 +109,9 @@ impl crate::TermWindow {
         } else {
             0..0
         };
+
+        let cursor_range_pixels = params.left_pixel_x + cursor_range.start as f32 * cell_width
+            ..params.left_pixel_x + cursor_range.end as f32 * cell_width;
 
         let mut shaped = None;
         let mut invalidate_on_hover_change = false;
@@ -174,53 +155,19 @@ impl crate::TermWindow {
             shaped
         };
 
-        let cell_boundary_pixel = |cell_idx: usize| -> f32 {
-            if !params.use_pixel_positioning {
-                return params.left_pixel_x + cell_idx as f32 * cell_width;
-            }
-
-            let cell_idx = cell_idx.min(num_cols);
-            for item in shaped.iter() {
-                let cluster = &item.cluster;
-                let start = cluster.first_cell_idx;
-                let end = start + cluster.width as usize;
-                if cell_idx < start || cell_idx > end {
-                    continue;
-                }
-
-                if cluster.width == 0 {
-                    return params.left_pixel_x + item.x_pos;
-                }
-
-                let cells_before = (cell_idx - start) as f32;
-                let per_cell = item.pixel_width / cluster.width as f32;
-                return params.left_pixel_x + item.x_pos + cells_before * per_cell;
-            }
-
-            params.left_pixel_x + cell_idx as f32 * cell_width
-        };
-
-        let cursor_range_pixels = if cursor_range.is_empty() {
-            0.0..0.0
-        } else if !params.use_pixel_positioning {
-            params.left_pixel_x + cursor_range.start as f32 * cell_width
-                ..params.left_pixel_x + cursor_range.end as f32 * cell_width
-        } else {
-            let start = cell_boundary_pixel(cursor_range.start);
-            let end = cell_boundary_pixel(cursor_range.end);
-            if start <= end {
-                start..end
-            } else {
-                end..start
-            }
-        };
-
         let bounding_rect = euclid::rect(
             params.left_pixel_x,
             params.top_pixel_y,
             params.pixel_width,
             cell_height,
         );
+
+        fn phys(x: usize, num_cols: usize, direction: Direction) -> usize {
+            match direction {
+                Direction::LeftToRight => x,
+                Direction::RightToLeft => num_cols - x,
+            }
+        }
 
         if params.dims.reverse_video {
             let mut quad = self
@@ -285,13 +232,7 @@ impl crate::TermWindow {
                     + if params.use_pixel_positioning {
                         item.x_pos
                     } else {
-                        cluster_left_cell(
-                            cluster.first_cell_idx,
-                            cluster_width as usize,
-                            num_cols,
-                            direction,
-                        ) as f32
-                            * cell_width
+                        phys(cluster.first_cell_idx, num_cols, direction) as f32 * cell_width
                     };
 
                 let mut width = if params.use_pixel_positioning {
@@ -403,12 +344,9 @@ impl crate::TermWindow {
                 cursor_border_color: params.cursor_border_color,
                 pane: params.pane,
             });
-            let pos_x = if params.use_pixel_positioning {
-                gl_x + cell_boundary_pixel(params.cursor.x)
-            } else {
-                gl_x + params.left_pixel_x
-                    + (phys(params.cursor.x, num_cols, direction) as f32 * cell_width)
-            };
+            let pos_x = (self.dimensions.pixel_width as f32 / -2.)
+                + params.left_pixel_x
+                + (phys(params.cursor.x, num_cols, direction) as f32 * cell_width);
 
             if let Some(shape) = cursor_shape {
                 let cursor_layer = match shape {
@@ -494,6 +432,11 @@ impl crate::TermWindow {
         // Number of cells we've rendered, starting from the edge of the line
         let mut visual_cell_idx = 0;
 
+        let mut cluster_x_pos = match direction {
+            Direction::LeftToRight => 0.,
+            Direction::RightToLeft => 0.,
+        };
+
         for item in shaped.iter() {
             let cluster = &item.cluster;
             let glyph_info = &item.glyph_info;
@@ -512,30 +455,21 @@ impl crate::TermWindow {
             #[allow(unused_variables)]
             let mut phys_cell_idx = cluster.first_cell_idx;
 
-            let cluster_left = params.left_pixel_x
-                + if params.use_pixel_positioning {
-                    item.x_pos
+            // Pre-decrement by the cluster width when doing RTL,
+            // so that we can render it right-justified
+            if direction == Direction::RightToLeft && !params.config.mirror_rtl_runs {
+                cluster_x_pos -= if params.use_pixel_positioning {
+                    item.pixel_width
                 } else {
-                    cluster_left_cell(
-                        cluster.first_cell_idx,
-                        cluster.width as usize,
-                        num_cols,
-                        direction,
-                    ) as f32
-                        * cell_width
+                    cluster.width as f32 * cell_width
                 };
-
-            // We'll compute per-glyph local offsets relative to cluster_left.
-            let mut glyph_local_cursor = 0f32;
+            }
 
             for info in glyph_info.iter() {
                 let glyph = &info.glyph;
 
                 if params.use_pixel_positioning
-                    && params.left_pixel_x
-                        + cluster_left
-                        + glyph_local_cursor
-                        + glyph.x_advance.get() as f32
+                    && params.left_pixel_x + cluster_x_pos + glyph.x_advance.get() as f32
                         >= params.left_pixel_x + params.pixel_width
                 {
                     break;
@@ -586,32 +520,36 @@ impl crate::TermWindow {
                     if let Some(texture) = texture {
                         // TODO: clipping, but we can do that based on pixels
 
+                        let pos_x = cluster_x_pos
+                            + if params.use_pixel_positioning {
+                                (glyph.x_offset + glyph.bearing_x).get() as f32
+                            } else {
+                                0.
+                            };
+
                         let mirrored_rtl_glyph = params.config.mirror_rtl_runs
                             && !bidi_enabled
-                            && info.only_char.map_or(false, |c| {
-                                matches!(
-                                    bidi_class_for_char(c),
-                                    BidiClass::ArabicLetter | BidiClass::RightToLeft
-                                )
-                            });
+                            && info.only_char.map_or(
+                                cluster.text.chars().any(|c| {
+                                    matches!(
+                                        bidi_class_for_char(c),
+                                        BidiClass::ArabicLetter | BidiClass::RightToLeft
+                                    )
+                                }),
+                                |c| {
+                                    matches!(
+                                        bidi_class_for_char(c),
+                                        BidiClass::ArabicLetter | BidiClass::RightToLeft
+                                    )
+                                },
+                            );
                         let mirrored_texture = mirrored_rtl_glyph;
 
-                        let glyph_advance = if params.use_pixel_positioning {
-                            glyph.x_advance.get() as f32 * width_scale
-                        } else {
-                            info.pos.num_cells as f32 * cell_width
-                        };
-
-                        let glyph_left = cluster_left + glyph_local_cursor;
-
-                        if glyph_left > params.pixel_width + params.left_pixel_x {
-                            log::trace!(
-                                "breaking on overflow {} > {}",
-                                glyph_left,
-                                params.pixel_width + params.left_pixel_x
-                            );
+                        if pos_x > params.pixel_width {
+                            log::trace!("breaking on overflow {} > {}", pos_x, params.pixel_width);
                             break;
                         }
+                        let pos_x = pos_x + params.left_pixel_x;
 
                         // We need to conceptually slice this texture into
                         // up into strips that consider the cursor and selection
@@ -669,23 +607,13 @@ impl crate::TermWindow {
                             (left, i, right)
                         }
 
-                        let adjust_raw = (glyph.x_offset + glyph.bearing_x).get() as f32;
-                        let texture_pixel_width = texture.coords.size.width as f32 * width_scale;
-
-                        // When mirroring an individual RTL glyph we flip the texture
-                        // coords horizontally. Mirror the placement of the bitmap
-                        // within the glyph advance so bearings remain visually
-                        // consistent. For non-mirrored glyphs this is the usual
-                        // adjust (bearing).
-                        let texture_offset = if mirrored_texture {
-                            (glyph_advance - (adjust_raw + texture_pixel_width))
-                                .clamp(0.0, (glyph_advance - texture_pixel_width).max(0.0))
+                        let adjust = if mirrored_texture {
+                            0.
                         } else {
-                            adjust_raw.clamp(0.0, (glyph_advance - texture_pixel_width).max(0.0))
+                            (glyph.x_offset + glyph.bearing_x).get() as f32
                         };
-
-                        let texture_range = glyph_left + texture_offset
-                            ..glyph_left + texture_offset + texture_pixel_width;
+                        let texture_range = pos_x + adjust
+                            ..pos_x + adjust + (texture.coords.size.width as f32 * width_scale);
 
                         // First bucket the ranges according to cursor position
                         let (left, mid, right) = range3(&texture_range, &cursor_range_pixels);
@@ -732,8 +660,7 @@ impl crate::TermWindow {
                             }
 
                             let pixel_rect = euclid::rect(
-                                texture.coords.origin.x
-                                    + (range.start - (glyph_left + texture_offset)) as isize,
+                                texture.coords.origin.x + (range.start - (pos_x + adjust)) as isize,
                                 texture.coords.origin.y,
                                 ((range.end - range.start) / width_scale) as isize,
                                 texture.coords.size.height,
@@ -787,13 +714,25 @@ impl crate::TermWindow {
                 }
                 phys_cell_idx += info.pos.num_cells as usize;
                 visual_cell_idx += info.pos.num_cells as usize;
-
-                let advance = if params.use_pixel_positioning {
+                cluster_x_pos += if params.use_pixel_positioning {
                     glyph.x_advance.get() as f32 * width_scale
                 } else {
                     info.pos.num_cells as f32 * cell_width
                 };
-                glyph_local_cursor += advance;
+            }
+
+            if !params.config.mirror_rtl_runs {
+                match direction {
+                    Direction::RightToLeft => {
+                        // And decrement it again
+                        cluster_x_pos -= if params.use_pixel_positioning {
+                            item.pixel_width * width_scale
+                        } else {
+                            cluster.width as f32 * cell_width
+                        };
+                    }
+                    Direction::LeftToRight => {}
+                }
             }
         }
 
