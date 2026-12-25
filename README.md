@@ -23,6 +23,11 @@ by default) and is only active when the built-in bidi engine is turned off
 HarfBuzz for proper ligatures/joining, then laid out and mirrored per glyph in
 the cell grid.
 
+![Rubai screenshot](docs/screenshots/rubai.png)
+
+*A Khayyam rubai in Farsi with English and Spanish translations, rendered via
+glow with `mirror_rtl_runs = true` and `bidi_enabled = false`*
+
 ## Installation
 
 https://wezterm.org/installation
