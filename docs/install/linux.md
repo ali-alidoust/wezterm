@@ -17,7 +17,7 @@ hide:
         especially for power users. It is recommended that you graduate
         to a native package if/when you decide to fully embrace wezterm.
 
-    <a href='https://flathub.org/apps/details/org.wezfurlong.wezterm'><img width='240' alt='Download on Flathub' src='https://flathub.org/assets/badges/flathub-badge-en.png'/></a>
+    <a href='https://flathub.org/apps/details/org.wezfurlong.wezterm'><img width='240' alt='Get it on Flathub' src='https://flathub.org/api/badge?locale=en'/></a>
 
     To install using the command line:
 
@@ -101,9 +101,12 @@ hide:
 
     ```console
     $ curl -fsSL https://apt.fury.io/wez/gpg.key | sudo gpg --yes --dearmor -o /usr/share/keyrings/wezterm-fury.gpg
-    $ echo 'deb [signed-by=/usr/share/keyrings/wezterm-fury.gpg] https://apt.fury.io/wez/ * *' | sudo tee /etc/apt/sources.list.d/wezterm.list
+    $ printf '%s\n' 'Types: deb' 'URIs: https://apt.fury.io/wez/' 'Suites: *' 'Components: *' 'Signed-By: /usr/share/keyrings/wezterm-fury.gpg' | sudo tee /etc/apt/sources.list.d/wezterm.sources
     $ sudo chmod 644 /usr/share/keyrings/wezterm-fury.gpg
     ```
+
+    If you previously configured the repo using `/etc/apt/sources.list.d/wezterm.list`,
+    remove that file after creating `wezterm.sources` to avoid duplicate entries.
 
     Update your dependencies:
 
@@ -410,6 +413,35 @@ hide:
     ```
 
     Be sure to also install the `nerd-fonts-ttf` package!
+
+=== "Gentoo"
+    ## Gentoo Linux
+
+    WezTerm stable/release is available in main Gentoo tree:
+
+    ```console
+    $ sudo emerge -a x11-terms/wezterm
+    ```
+
+    WezTerm nightly build is available in [Gentoo GURU](https://wiki.gentoo.org/wiki/Project:GURU/Information_for_End_Users) overlay/repository
+
+    First install `app-eselect/eselect-repository` if it is not already installed, and next enable the GURU repository:
+
+    ```console
+    $ sudo emerge -a app-eselect/eselect-repository
+    $ sudo eselect repository enable guru
+    ```
+
+    Install/Update `x11-terms/wezterm-nightly-bin`:
+
+    ```console
+    $ sudo emerge -a x11-terms/wezterm-nightly-bin
+    ```
+
+    !!! note
+        `wezterm-nightly-bin` is a live ebuild, it will pull the latest
+        nightly binary every time it's merged. Also, it's a binary
+        package and therefore not built from source.
 
 === "Raw"
     ## Raw Linux Binary
